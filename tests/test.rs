@@ -373,7 +373,29 @@ fn test_words() {
 fn test_sentences() {
     use crate::testdata::TEST_SENTENCE;
 
-    for &(s, w) in TEST_SENTENCE.iter() {
+    const EXTRA_TESTS: &[(&str, &[&str])] = &[
+        (".)a", &[".)a"]),
+        (".)A", &[".)", "A"]),
+        (".)1a", &[".)1a"]),
+        (".)1A", &[".)", "1A"]),
+        (".)1A.)1a", &[".)", "1A.)1a"]),
+        (". . . a", &[". . . a"]),
+        (". . . A", &[". . . ", "A"]),
+        ("..a", &["..a"]),
+        ("..A", &["..", "A"]),
+        (".)\u{0300}a", &[".)\u{0300}a"]),
+        (".)\u{0300}A", &[".)\u{0300}", "A"]),
+        (".»»a", &[".»»a"]),
+        (".\u{201d}\u{201d}\u{00e9}", &[".\u{201d}\u{201d}\u{00e9}"]),
+        (
+            ".\u{201d}\u{201d}\u{00c9}",
+            &[".\u{201d}\u{201d}", "\u{00c9}"],
+        ),
+        (".) \u{0300} 1 , a", &[".) \u{0300} 1 , a"]),
+        (".) \u{0300} 1 , A", &[".) \u{0300} ", "1 , A"]),
+    ];
+
+    for &(s, w) in TEST_SENTENCE.iter().chain(EXTRA_TESTS.iter()) {
         macro_rules! assert_ {
             ($test:expr, $exp:expr, $name:expr) => {
                 // collect into vector for better diagnostics in failure case
@@ -393,6 +415,80 @@ fn test_sentences() {
             "Forward sentence boundaries"
         );
     }
+}
+
+#[test]
+fn test_sentence_sb8_linear() {
+    let n = 32_768;
+
+    let only_close = format!(".{}", ")".repeat(n));
+    assert_eq!(
+        only_close.split_sentence_bounds().collect::<Vec<_>>(),
+        vec![only_close.as_str()]
+    );
+    assert_eq!(only_close.unicode_sentences().count(), 0);
+
+    let close_then_lower = format!("{only_close}a");
+    assert_eq!(
+        close_then_lower.split_sentence_bounds().collect::<Vec<_>>(),
+        vec![close_then_lower.as_str()]
+    );
+    assert_eq!(close_then_lower.unicode_sentences().count(), 1);
+
+    let close_then_upper = format!("{only_close}A");
+    assert_eq!(
+        close_then_upper.split_sentence_bounds().collect::<Vec<_>>(),
+        vec![&close_then_upper[..n + 1], "A"]
+    );
+
+    let sp_then_lower = format!(".{}a", " ".repeat(n));
+    assert_eq!(
+        sp_then_lower.split_sentence_bounds().collect::<Vec<_>>(),
+        vec![sp_then_lower.as_str()]
+    );
+
+    let sp_then_upper = format!(".{}A", " ".repeat(n));
+    assert_eq!(
+        sp_then_upper.split_sentence_bounds().collect::<Vec<_>>(),
+        vec![&sp_then_upper[..n + 1], "A"]
+    );
+
+    let half = 16_384;
+    let mixed = format!(
+        ".{}{}{}",
+        ")".repeat(half),
+        " ".repeat(half),
+        "1".repeat(half)
+    );
+
+    let mixed_lower = format!("{mixed}a");
+    assert_eq!(
+        mixed_lower.split_sentence_bounds().collect::<Vec<_>>(),
+        vec![mixed_lower.as_str()]
+    );
+
+    let mixed_upper = format!("{mixed}A");
+    assert_eq!(
+        mixed_upper.split_sentence_bounds().collect::<Vec<_>>(),
+        vec![&mixed_upper[..1 + 2 * half], &mixed_upper[1 + 2 * half..]]
+    );
+
+    let multibyte = format!(
+        ".{}{}",
+        "\u{201d}\u{0300}".repeat(5_000),
+        "\u{3000}".repeat(5_000)
+    );
+    let multibyte_lower = format!("{multibyte}\u{00e9}");
+    assert_eq!(
+        multibyte_lower.split_sentence_bounds().collect::<Vec<_>>(),
+        vec![multibyte_lower.as_str()]
+    );
+
+    let multibyte_upper = format!("{multibyte}\u{00c9}");
+    assert_eq!(
+        multibyte_upper.split_sentence_bounds().collect::<Vec<_>>(),
+        vec![&multibyte_upper[..multibyte.len()], "\u{00c9}"]
+    );
 }
 
 quickcheck! {
