@@ -106,6 +106,17 @@ impl<'a> Iterator for Graphemes<'a> {
     type Item = &'a str;
 
     #[inline]
+    fn count(self) -> usize {
+        let bytes = self.as_str().as_bytes();
+        if bytes.is_ascii() {
+            // CR LF is the only ASCII pair that forms one grapheme (GB3).
+            let pairs = bytes.windows(2).filter(|pair| *pair == b"\r\n").count();
+            return bytes.len() - pairs;
+        }
+        self.fold(0, |count, _| count + 1)
+    }
+
+    #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
         let slen = self.cursor_back.cur_cursor() - self.cursor.cur_cursor();
         (cmp::min(slen, 1), Some(slen))
