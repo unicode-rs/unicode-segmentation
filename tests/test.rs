@@ -200,6 +200,7 @@ fn test_graphemes_ascii_fast_path() {
                 start = end;
             }
 
+            assert_eq!(s.graphemes(is_extended).count(), expected.len());
             let fwd: Vec<_> = s.graphemes(is_extended).collect();
             assert_eq!(fwd, expected, "{s:?} extended={is_extended}");
             let mut rev: Vec<_> = s.graphemes(is_extended).rev().collect();
@@ -228,6 +229,23 @@ fn test_graphemes_ascii_fast_path() {
         "a\u{301}b\r\n".graphemes(true).collect::<Vec<_>>(),
         ["a\u{301}", "b", "\r\n"]
     );
+}
+
+#[test]
+fn test_count_remaining_graphemes() {
+    for extended in [false, true] {
+        let mut iter = "世界a\r\nb🌍".graphemes(extended);
+        assert_eq!(iter.next(), Some("世"));
+        assert_eq!(iter.next_back(), Some("🌍"));
+        assert_eq!(iter.clone().count(), 4);
+        assert_eq!(iter.next(), Some("界"));
+        assert_eq!(iter.clone().count(), 3);
+        assert_eq!(iter.next_back(), Some("b"));
+        assert_eq!(iter.next(), Some("a"));
+        assert_eq!(iter.clone().count(), 1);
+        assert_eq!(iter.next(), Some("\r\n"));
+        assert_eq!(iter.count(), 0);
+    }
 }
 
 // Verify that `GraphemeCursor` chunked mode matches the `Graphemes` iterator
