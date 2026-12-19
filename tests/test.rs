@@ -329,6 +329,9 @@ fn test_words() {
         ("1,\u{200d}\u{24c2}", &["1", ",\u{200d}\u{24c2}"]),
         ("!\u{200d}\u{24c2}", &["!\u{200d}\u{24c2}"]),
         ("!:\u{200d}\u{24c2}", &["!", ":\u{200d}\u{24c2}"]),
+        // WB3d joins adjacent spaces even if WB4 skipped a variation selector later.
+        ("  \u{200d}ℹ\u{fe0f}nfo", &["  \u{200d}ℹ\u{fe0f}nfo"]),
+        (" \u{301}  ", &[" \u{301}", "  "]),
         // perhaps wrong, spaces should not be included?
         ("hello world", &["hello", " ", "world"]),
         ("🇨🇦🇨🇭🇿🇲🇿 hi", &["🇨🇦", "🇨🇭", "🇿🇲", "🇿", " ", "hi"]),
