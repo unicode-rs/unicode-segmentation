@@ -217,9 +217,12 @@ mod fwd {
 
         #[inline]
         fn size_hint(&self) -> (usize, Option<usize>) {
-            let slen = self.string.len();
-            // A sentence could be one character
-            (cmp::min(slen, 2), Some(slen + 1))
+            // `next` moves `pos` and never shortens `string`
+            let remaining = self.string.len() - self.pos;
+            // A sentence could be one character, and the break at the start is
+            // only left while `pos` is 0
+            let lower = if self.pos == 0 { 2 } else { 1 };
+            (cmp::min(remaining, lower), Some(remaining + 1))
         }
 
         #[inline]
@@ -421,10 +424,15 @@ impl<'a> Iterator for USentenceBounds<'a> {
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
         // The inner iterator yields break positions, and a sentence spans two of
-        // them, so each bound is one less - saturating, because the inner lower
-        // bound is 0 for an empty string and `usize` subtraction would underflow.
+        // them, so each bound is one less until `next` has taken the first one -
+        // saturating, because the inner lower bound is 0 for an empty string and
+        // `usize` subtraction would underflow.
         let (lower, upper) = self.iter.size_hint();
-        (lower.saturating_sub(1), upper.map(|u| u.saturating_sub(1)))
+        let start = usize::from(self.sentence_start.is_none());
+        (
+            lower.saturating_sub(start),
+            upper.map(|u| u.saturating_sub(start)),
+        )
     }
 
     #[inline]
