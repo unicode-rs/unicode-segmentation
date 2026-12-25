@@ -205,6 +205,14 @@ enum GraphemeState {
     },
 }
 
+/// Tracks whether a boundary search is suspended waiting for more input.
+#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+enum ResumeState {
+    None,
+    Next,
+    Prev,
+}
+
 /// Cursor-based segmenter for grapheme clusters.
 ///
 /// This allows working with ropes and other datastructures where the string is not contiguous or
@@ -235,8 +243,8 @@ pub struct GraphemeCursor {
     /// is an accurate count relative to the string.
     ris_count: Option<usize>,
     /// Set if a call to `prev_boundary` or `next_boundary` was suspended due
-    /// to needing more input.
-    resuming: bool,
+    /// to needing more input, and in which direction.
+    resuming: ResumeState,
     /// Cached grapheme category and associated scalar value range.
     grapheme_cat_cache: (u32, u32, GraphemeCat),
 }
@@ -368,7 +376,7 @@ impl GraphemeCursor {
             pre_context_offset: None,
             incb_linker_count: None,
             ris_count: None,
-            resuming: false,
+            resuming: ResumeState::None,
             grapheme_cat_cache: (0, 0, GraphemeCat::GC_Control),
         }
     }
@@ -378,7 +386,7 @@ impl GraphemeCursor {
     /// Only valid when the whole text is passed as a single chunk.
     #[inline]
     fn skip_ascii_char(&mut self) {
-        debug_assert!(!self.resuming && self.offset + 1 < self.len);
+        debug_assert!(self.resuming == ResumeState::None && self.offset + 1 < self.len);
         self.offset += 1;
         self.state = GraphemeState::Break;
         // Recomputed lazily; ASCII categories need no table lookup.
@@ -420,7 +428,7 @@ impl GraphemeCursor {
 
     /// Set the cursor to a new location in the same string.
     ///
-    /// Moving the cursor cancels any pending request for more input.
+    /// Calling `set_cursor` cancels any pending request for more input.
     ///
     /// ```rust
     /// # use unicode_segmentation::GraphemeCursor;
@@ -431,7 +439,10 @@ impl GraphemeCursor {
     /// assert_eq!(cursor.cur_cursor(), 2);
     /// ```
     pub fn set_cursor(&mut self, offset: usize) {
-        if offset != self.offset {
+        if offset != self.offset
+            || self.resuming != ResumeState::None
+            || self.pre_context_offset.is_some()
+        {
             self.offset = offset;
             self.state = if offset == 0 || offset == self.len {
                 GraphemeState::Break
@@ -444,7 +455,7 @@ impl GraphemeCursor {
             self.pre_context_offset = None;
             self.incb_linker_count = None;
             self.ris_count = None;
-            self.resuming = false;
+            self.resuming = ResumeState::None;
         }
     }
 
@@ -820,11 +831,17 @@ impl GraphemeCursor {
             None => return Err(GraphemeIncomplete::NextChunk),
         };
         loop {
-            if self.resuming {
+            if self.resuming == ResumeState::Next {
                 if self.cat_after.is_none() {
                     self.cat_after = Some(self.grapheme_category(ch));
                 }
             } else {
+                // Any pending pre-context request belonged to the previous offset,
+                // so its partial RI/linker counts are no longer valid once we step.
+                if self.pre_context_offset.take().is_some() {
+                    self.incb_linker_count = None;
+                    self.ris_count = None;
+                }
                 self.offset = self.offset.saturating_add(ch.len_utf8());
                 self.state = GraphemeState::Unknown;
                 self.cat_before = self.cat_after.take();
@@ -852,16 +869,16 @@ impl GraphemeCursor {
                 } else if self.offset == self.len {
                     self.decide(true);
                 } else {
-                    self.resuming = true;
+                    self.resuming = ResumeState::Next;
                     return Err(GraphemeIncomplete::NextChunk);
                 }
             }
-            self.resuming = true;
+            self.resuming = ResumeState::Next;
             if self.is_boundary(chunk, chunk_start)? {
-                self.resuming = false;
+                self.resuming = ResumeState::None;
                 return Ok(Some(self.offset));
             }
-            self.resuming = false;
+            self.resuming = ResumeState::None;
         }
     }
 
@@ -926,12 +943,18 @@ impl GraphemeCursor {
         let mut ch = iter.next().unwrap();
         loop {
             if self.offset == chunk_start {
-                self.resuming = true;
+                self.resuming = ResumeState::Prev;
                 return Err(GraphemeIncomplete::PrevChunk);
             }
-            if self.resuming {
+            if self.resuming == ResumeState::Prev {
                 self.cat_before = Some(self.grapheme_category(ch));
             } else {
+                // Any pending pre-context request belonged to the previous offset,
+                // so its partial RI/linker counts are no longer valid once we step.
+                if self.pre_context_offset.take().is_some() {
+                    self.incb_linker_count = None;
+                    self.ris_count = None;
+                }
                 self.offset -= ch.len_utf8();
                 self.cat_after = self.cat_before.take();
                 self.state = GraphemeState::Unknown;
@@ -961,17 +984,17 @@ impl GraphemeCursor {
                 } else if self.offset == 0 {
                     self.decide(true);
                 } else {
-                    self.resuming = true;
+                    self.resuming = ResumeState::Prev;
                     self.cat_after = Some(self.grapheme_category(ch));
                     return Err(GraphemeIncomplete::PrevChunk);
                 }
             }
-            self.resuming = true;
+            self.resuming = ResumeState::Prev;
             if self.is_boundary(chunk, chunk_start)? {
-                self.resuming = false;
+                self.resuming = ResumeState::None;
                 return Ok(Some(self.offset));
             }
-            self.resuming = false;
+            self.resuming = ResumeState::None;
         }
     }
 }
@@ -996,6 +1019,114 @@ fn test_grapheme_cursor_set_cursor_cancels_pending_requests() {
         assert_eq!(c.is_boundary(&s[2..], 2), Err(PreContext(2)));
         c.set_cursor(1);
         assert_eq!(c.is_boundary(s, 0), Ok(true));
+
+        // Resetting to the cursor's current offset must also cancel pending requests.
+        let mut c = GraphemeCursor::new(0, s.len(), is_extended);
+        assert_eq!(c.next_boundary(&s[..1], 0), Err(NextChunk));
+        assert_eq!(c.cur_cursor(), 1);
+        c.set_cursor(1);
+        assert_eq!(c.next_boundary(s, 0), Ok(Some(2)));
+
+        let mut c = GraphemeCursor::new(s.len(), s.len(), is_extended);
+        assert_eq!(c.prev_boundary(&s[3..], 3), Err(PrevChunk));
+        assert_eq!(c.cur_cursor(), 3);
+        c.set_cursor(3);
+        assert_eq!(c.prev_boundary(s, 0), Ok(Some(2)));
+
+        let mut c = GraphemeCursor::new(2, s.len(), is_extended);
+        assert_eq!(c.is_boundary(&s[2..], 2), Err(PreContext(2)));
+        c.set_cursor(2);
+        assert_eq!(c.is_boundary(s, 0), Ok(true));
+    }
+}
+
+#[test]
+fn test_grapheme_cursor_direction_switch_cancels_pending_resume() {
+    use GraphemeIncomplete::*;
+
+    let s = "abcd";
+    for is_extended in [false, true] {
+        // Switching from an incomplete `next_boundary` to `prev_boundary` must
+        // move strictly before `cur_cursor()`, not return `cur_cursor()`.
+        let mut c = GraphemeCursor::new(0, s.len(), is_extended);
+        assert_eq!(c.next_boundary(&s[..1], 0), Err(NextChunk));
+        assert_eq!(c.cur_cursor(), 1);
+        assert_eq!(c.prev_boundary(s, 0), Ok(Some(0)));
+
+        // Symmetrically, switching from an incomplete `prev_boundary` to
+        // `next_boundary` must move strictly past `cur_cursor()`.
+        let mut c = GraphemeCursor::new(s.len(), s.len(), is_extended);
+        assert_eq!(c.prev_boundary(&s[3..], 3), Err(PrevChunk));
+        assert_eq!(c.cur_cursor(), 3);
+        assert_eq!(c.next_boundary(s, 0), Ok(Some(4)));
+    }
+
+    // Switching direction while a `PreContext` request is pending from
+    // `next_boundary` / `prev_boundary` must also discard the stale request.
+    let flags = "\u{1f1f7}\u{1f1f8}\u{1f1ee}\u{1f1f4}";
+    for is_extended in [false, true] {
+        let mut c = GraphemeCursor::new(4, flags.len(), is_extended);
+        assert_eq!(c.next_boundary(&flags[4..], 4), Err(PreContext(4)));
+        assert_eq!(c.cur_cursor(), 8);
+        assert_eq!(c.prev_boundary(flags, 0), Ok(Some(0)));
+
+        let mut c = GraphemeCursor::new(12, flags.len(), is_extended);
+        assert_eq!(c.prev_boundary(&flags[4..12], 4), Err(PreContext(4)));
+        assert_eq!(c.cur_cursor(), 8);
+        assert_eq!(c.next_boundary(flags, 0), Ok(Some(16)));
+    }
+}
+
+#[test]
+fn test_grapheme_cursor_abandoned_precontext_does_not_corrupt_ris_count() {
+    use GraphemeIncomplete::*;
+
+    // 7 Regional Indicator Symbols (28 bytes): grapheme boundaries are 0, 8, 16, 24, 28.
+    let s = "\u{1f1f7}\u{1f1f8}\u{1f1ee}\u{1f1f4}\u{1f1fa}\u{1f1f8}\u{1f1eb}";
+    assert_eq!(s.len(), 28);
+
+    for is_extended in [false, true] {
+        // Start an `is_boundary` pre-context scan at 16 and feed one partial RI chunk
+        // (leaving `ris_count = Some(1)` and `pre_context_offset = Some(12)`), then
+        // step forward with `next_boundary`. The partial RI count must not leak and
+        // split the flag at byte 20; the next boundary after 16 is 24.
+        let mut c = GraphemeCursor::new(16, s.len(), is_extended);
+        assert_eq!(c.is_boundary(&s[16..], 16), Err(PreContext(16)));
+        c.provide_context(&s[12..16], 12);
+        let next = loop {
+            match c.next_boundary(&s[16..], 16) {
+                Ok(v) => break v,
+                Err(PreContext(n)) => c.provide_context(&s[..n], 0),
+                Err(e) => panic!("unexpected {:?}", e),
+            }
+        };
+        assert_eq!(next, Some(24));
+
+        // Same partial pre-context at 16, then step backward with `prev_boundary`.
+        // The partial RI count must not split the flag at byte 12; the previous
+        // boundary before 16 is 8.
+        let mut c = GraphemeCursor::new(16, s.len(), is_extended);
+        assert_eq!(c.is_boundary(&s[16..], 16), Err(PreContext(16)));
+        c.provide_context(&s[12..16], 12);
+        let prev = loop {
+            match c.prev_boundary(&s[8..16], 8) {
+                Ok(v) => break v,
+                Err(PrevChunk) => break c.prev_boundary(&s[..8], 0).unwrap(),
+                Err(PreContext(n)) => c.provide_context(&s[..n], 0),
+                Err(e) => panic!("unexpected {:?}", e),
+            }
+        };
+        assert_eq!(prev, Some(8));
+
+        // Stepping with a full chunk starting at 0 after a pending `PreContext`
+        // must not return a stale `PreContext` error.
+        let mut c = GraphemeCursor::new(4, s.len(), is_extended);
+        assert_eq!(c.is_boundary(&s[4..], 4), Err(PreContext(4)));
+        assert_eq!(c.next_boundary(s, 0), Ok(Some(8)));
+
+        let mut c = GraphemeCursor::new(12, s.len(), is_extended);
+        assert_eq!(c.is_boundary(&s[12..], 12), Err(PreContext(12)));
+        assert_eq!(c.prev_boundary(s, 0), Ok(Some(8)));
     }
 }
 
