@@ -295,12 +295,30 @@ fn test_grapheme_cursor_incb_consonant_chunked() {
 }
 
 #[test]
+fn test_reverse_regional_indicator_runs() {
+    let s = format!("🇦🇧🇨 {}", "🇩🇪".repeat(4096));
+    let mut words = s.split_word_bounds();
+    assert_eq!(words.next_back(), Some("🇩🇪"));
+    assert_eq!(words.next(), Some("🇦🇧"));
+    assert_eq!(words.next(), Some("🇨"));
+    assert_eq!(words.next(), Some(" "));
+    assert_eq!(words.next(), Some("🇩🇪"));
+    for _ in 0..4094 {
+        assert_eq!(words.next_back(), Some("🇩🇪"));
+    }
+    assert_eq!(words.next_back(), None);
+}
+
+#[test]
 fn test_words() {
     use crate::testdata::TEST_WORD;
 
     // Unicode's official tests don't really test longer chains of flag emoji
-    // TODO This could be improved with more tests like flag emoji with interspersed Extend chars and ZWJ
     const EXTRA_TESTS: &[(&str, &[&str])] = &[
+        (
+            "🇦\u{301}🇧🇨\u{200d}🇩\u{ad}🇪 🇦🇧🇨🇩",
+            &["🇦\u{301}🇧", "🇨\u{200d}🇩\u{ad}", "🇪", " ", "🇦🇧", "🇨🇩"],
+        ),
         (
             "🇦🇫🇦🇽🇦🇱🇩🇿🇦🇸🇦🇩🇦🇴",
             &["🇦🇫", "🇦🇽", "🇦🇱", "🇩🇿", "🇦🇸", "🇦🇩", "🇦🇴"],

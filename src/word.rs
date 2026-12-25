@@ -115,6 +115,8 @@ pub struct UWordBounds<'a> {
     string: &'a str,
     cat: Option<WordCat>,
     catb: Option<WordCat>,
+    // A reverse break between regional indicators leaves complete pairs to its left.
+    regional_pairs_back: bool,
 }
 
 /// External iterator for word boundaries and byte offsets.
@@ -474,6 +476,7 @@ impl<'a> DoubleEndedIterator for UWordBounds<'a> {
 
         let mut take_curr = true;
         let mut take_cat = true;
+        let regional_pairs = core::mem::take(&mut self.regional_pairs_back);
         let mut idx = self.string.len();
         idx -= self.string.chars().next_back().unwrap().len_utf8();
         let mut previdx = idx;
@@ -654,7 +657,7 @@ impl<'a> DoubleEndedIterator for UWordBounds<'a> {
                 Regional(mut regional_state) => match cat {
                     // rule WB13c
                     wd::WC_Regional_Indicator => {
-                        if regional_state == RegionalState::Unknown {
+                        if regional_state == RegionalState::Unknown && !regional_pairs {
                             let count = self.string[..previdx]
                                 .chars()
                                 .rev()
@@ -671,6 +674,10 @@ impl<'a> DoubleEndedIterator for UWordBounds<'a> {
                             };
                         }
                         if regional_state == RegionalState::Full {
+                            // WB15/WB16 pair from the start. Once we know this boundary,
+                            // the next pair needs no scan, even if next() removes a
+                            // pair from the other end in the meantime.
+                            self.regional_pairs_back = true;
                             take_curr = false;
                             break;
                         } else {
@@ -1020,6 +1027,7 @@ pub fn new_word_bounds(s: &str) -> UWordBounds<'_> {
         string: s,
         cat: None,
         catb: None,
+        regional_pairs_back: false,
     }
 }
 
