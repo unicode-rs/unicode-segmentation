@@ -563,40 +563,43 @@ quickcheck! {
 
 /// `Iterator::size_hint` must not panic, must report a lower bound no greater
 /// than its upper bound, and both must bracket the number of items the iterator
-/// yields. This drives every public iterator of the crate over a corpus that
-/// leads with the empty string, which is the input on which a bound computed by
-/// subtraction underflows.
+/// has left at every step. This drives every public iterator of the crate over a
+/// corpus that leads with the empty string, which is the input on which a bound
+/// computed by subtraction underflows.
 #[test]
 fn test_size_hint_is_a_valid_bound() {
     use crate::testdata::{TEST_SAME, TEST_SENTENCE, TEST_WORD};
 
-    fn check<I: Iterator>(label: &str, s: &str, it: I, count: usize) {
-        let (lo, hi) = it.size_hint();
-        assert!(
-            lo <= count,
-            "{}: size_hint lower {} exceeds the {} items yielded on {:?}",
-            label,
-            lo,
-            count,
-            s
-        );
-        if let Some(hi) = hi {
+    fn check<I: Iterator>(label: &str, s: &str, mut it: I, count: usize) {
+        for left in (0..=count).rev() {
+            let (lo, hi) = it.size_hint();
             assert!(
-                lo <= hi,
-                "{}: size_hint lower {} exceeds upper {} on {:?}",
+                lo <= left,
+                "{}: size_hint lower {} exceeds the {} items left on {:?}",
                 label,
                 lo,
-                hi,
+                left,
                 s
             );
-            assert!(
-                count <= hi,
-                "{}: the {} items yielded exceed size_hint upper {} on {:?}",
-                label,
-                count,
-                hi,
-                s
-            );
+            if let Some(hi) = hi {
+                assert!(
+                    lo <= hi,
+                    "{}: size_hint lower {} exceeds upper {} on {:?}",
+                    label,
+                    lo,
+                    hi,
+                    s
+                );
+                assert!(
+                    left <= hi,
+                    "{}: the {} items left exceed size_hint upper {} on {:?}",
+                    label,
+                    left,
+                    hi,
+                    s
+                );
+            }
+            it.next();
         }
     }
 
@@ -638,4 +641,14 @@ fn test_size_hint_is_a_valid_bound() {
             .split_sentence_bound_indices());
         check!("unicode_sentences", s, || s.unicode_sentences());
     }
+}
+
+#[test]
+fn test_sentence_size_hint_after_next() {
+    let mut sentences = "Hi. There.".split_sentence_bounds();
+    assert_eq!(sentences.size_hint(), (1, Some(10)));
+    assert_eq!(sentences.next(), Some("Hi. "));
+    assert_eq!(sentences.size_hint(), (1, Some(6)));
+    assert_eq!(sentences.next(), Some("There."));
+    assert_eq!(sentences.size_hint(), (0, Some(1)));
 }
