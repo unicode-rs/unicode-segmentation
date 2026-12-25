@@ -115,7 +115,9 @@ pub struct UWordBounds<'a> {
     string: &'a str,
     cat: Option<WordCat>,
     catb: Option<WordCat>,
-    // A reverse break between regional indicators leaves complete pairs to its left.
+    // True when the trailing run of regional indicators in the remaining string
+    // is known to contain an even number of indicators, ignoring Extend, Format
+    // and ZWJ. False means the parity is unknown.
     regional_pairs_back: bool,
 }
 
