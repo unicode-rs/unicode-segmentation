@@ -242,6 +242,9 @@ impl<'a> Iterator for UWordBounds<'a> {
         let mut state = Start;
         let mut cat = wd::WC_Any;
         let mut savecat = wd::WC_Any;
+        // Category of the character after this segment, if WB4 had to look it up.
+        // Cached for the next call.
+        let mut next_cat = None;
 
         // If extend/format/zwj were skipped. Handles precedence of WB3d over WB4
         let mut skipped_format_extend = false;
@@ -331,6 +334,7 @@ impl<'a> Iterator for UWordBounds<'a> {
                                 self.cat = Some(ncat);
                                 continue;
                             }
+                            next_cat = Some(ncat);
                         }
                         break; // rule WB999
                     }
@@ -453,7 +457,7 @@ impl<'a> Iterator for UWordBounds<'a> {
 
         self.cat = if take_curr {
             idx = idx + self.string[idx..].chars().next().unwrap().len_utf8();
-            None
+            next_cat
         } else if take_cat {
             Some(cat)
         } else {
