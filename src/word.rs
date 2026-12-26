@@ -490,9 +490,9 @@ impl<'a> DoubleEndedIterator for UWordBounds<'a> {
         // WB3c (ZWJ × Extended_Pictographic) is evaluated before WB4.
         // When an Extended_Pictographic character also has Word_Break = ALetter
         // (e.g. U+24C2 Ⓜ), the state machine enters `Letter` rather than `Zwj`,
-        // so we separately track whether the character immediately to the right
-        // was an emoji.
-        let mut right_is_emoji = false;
+        // so we separately remember the character immediately to the right, and
+        // look up whether it is an emoji only once we reach a ZWJ.
+        let mut right = None;
 
         let mut skipped_format_extend = false;
 
@@ -518,9 +518,8 @@ impl<'a> DoubleEndedIterator for UWordBounds<'a> {
             // do not break here; any non-newline char to the left attaches to
             // the ZWJ via WB4, while MidLetter/MidNumLetQ can still join an
             // AHLetter to the left via WB6/WB7.
-            let prev_emoji = right_is_emoji;
-            right_is_emoji = is_emoji(ch);
-            if cat == wd::WC_ZWJ && state != Zwj && prev_emoji {
+            let prev = right.replace(ch);
+            if cat == wd::WC_ZWJ && state != Zwj && prev.is_some_and(is_emoji) {
                 state = FormatExtend(AcceptAnyLetter);
                 continue;
             }
