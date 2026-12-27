@@ -227,9 +227,6 @@ pub struct GraphemeCursor {
     /// If set, at least one more codepoint immediately preceding this offset
     /// is needed to resolve whether there's a boundary at `offset`.
     pre_context_offset: Option<usize>,
-    /// The number of `InCB=Linker` codepoints preceding `offset`
-    /// (potentially intermingled with `InCB=Extend`).
-    incb_linker_count: Option<usize>,
     /// The number of RIS codepoints preceding `offset`. If `pre_context_offset`
     /// is set, then counts the number of RIS between that and `offset`, otherwise
     /// is an accurate count relative to the string.
@@ -305,36 +302,19 @@ fn check_pair(before: GraphemeCat, after: GraphemeCat) -> PairResult {
     }
 }
 
-/// Whether `ch`, whose grapheme category is `cat`, has `Indic_Conjunct_Break=Extend`.
+/// Whether a character already known not to be a linker has `Indic_Conjunct_Break=Extend`.
 ///
 /// `InCB=Extend` is defined as
 /// `[\p{gcb=Extend} \p{gcb=ZWJ}] - \p{InCB=Linker} - \p{InCB=Consonant} - U+200C`,
-/// and no `InCB=Consonant` is `gcb=Extend` or `gcb=ZWJ`,
-/// so the grapheme category the caller already has, plus two equality tests, decides it.
-///
-/// Note: since Unicode 18, some `InCB=Linker` characters (e.g. U+1CF5, U+1CF6, U+11A3A)
-/// have gcb categories other than `Extend` or `ZWJ`. This does not affect correctness:
-/// those characters are not in `InCB=Extend` either, and `is_incb_extend` correctly
-/// returns false for them because `may_be_incb` returns false for their gcb category.
-/// The callers that need to handle `InCB=Linker` (e.g. GB9c) must check
-/// `is_incb_linker` separately.
+/// and no `InCB=Consonant` is `gcb=Extend` or `gcb=ZWJ`.
 ///
 /// `scripts/unicode.py` checks the derivation against the UCD when it regenerates `src/tables.rs`,
 /// so a future Unicode version cannot silently invalidate it.
 #[inline]
 fn is_incb_extend(cat: GraphemeCat, ch: char) -> bool {
+    debug_assert!(!crate::tables::is_incb_linker(ch));
     // ZWNJ is `gcb=Extend` but `InCB=None`.
-    may_be_incb(cat) && ch != '\u{200c}' && !crate::tables::is_incb_linker(ch)
-}
-
-/// `InCB=Extend` is a subset of `gcb=Extend` and `gcb=ZWJ`, so any category
-/// other than those rules out the `InCB=Extend` role without inspecting the codepoint.
-/// However, `InCB=Linker` is *not* necessarily a subset of those categories (since
-/// Unicode 18), so callers that handle Indic conjunct break must check
-/// `is_incb_linker` independently of this function.
-#[inline]
-fn may_be_incb(cat: GraphemeCat) -> bool {
-    matches!(cat, GraphemeCat::GC_Extend | GraphemeCat::GC_ZWJ)
+    matches!(cat, GraphemeCat::GC_Extend | GraphemeCat::GC_ZWJ) && ch != '\u{200c}'
 }
 
 impl GraphemeCursor {
@@ -366,7 +346,6 @@ impl GraphemeCursor {
             cat_before: None,
             cat_after: None,
             pre_context_offset: None,
-            incb_linker_count: None,
             ris_count: None,
             resuming: false,
             grapheme_cat_cache: (0, 0, GraphemeCat::GC_Control),
@@ -384,7 +363,6 @@ impl GraphemeCursor {
         // Recomputed lazily; ASCII categories need no table lookup.
         self.cat_before = None;
         self.cat_after = None;
-        self.incb_linker_count = Some(0);
         self.ris_count = Some(0);
     }
 
@@ -442,7 +420,6 @@ impl GraphemeCursor {
             self.cat_before = None;
             self.cat_after = None;
             self.pre_context_offset = None;
-            self.incb_linker_count = None;
             self.ris_count = None;
             self.resuming = false;
         }
@@ -572,15 +549,22 @@ impl GraphemeCursor {
             return;
         }
 
+        // cat_before describes only the character immediately before the cursor.
+        // Earlier chunks supplied by provide_context end before that character.
+        let mut before = if chunk_start + chunk.len() == self.offset {
+            self.cat_before
+        } else {
+            None
+        };
         for ch in chunk.chars().rev() {
-            if is_incb_extend(self.grapheme_category(ch), ch) {
-                // Skip InCB extends
-                continue;
-            } else if is_incb_linker(ch) {
-                // Found a linker, suppress break
+            // A linker decides GB9c regardless of its grapheme category.
+            // Since Unicode 18 this includes characters outside Extend and ZWJ.
+            if is_incb_linker(ch) {
                 self.decide(false);
                 return;
-            } else {
+            }
+            let cat = before.take().unwrap_or_else(|| self.grapheme_category(ch));
+            if !is_incb_extend(cat, ch) {
                 // Not extend, not linker — break
                 self.decide(true);
                 return;
@@ -831,16 +815,6 @@ impl GraphemeCursor {
                 if self.cat_before.is_none() {
                     self.cat_before = Some(self.grapheme_category(ch));
                 }
-                // ZWNJ is the one `gcb=Extend` that is `InCB=None`.
-                // Since Unicode 18, some InCB=Linker characters have gcb categories
-                // other than Extend or ZWJ, so check is_incb_linker first.
-                if ch == '\u{200c}' {
-                    self.incb_linker_count = Some(0);
-                } else if crate::tables::is_incb_linker(ch) {
-                    self.incb_linker_count = Some(self.incb_linker_count.map_or(1, |c| c + 1));
-                } else if !may_be_incb(self.cat_before.unwrap()) {
-                    self.incb_linker_count = Some(0);
-                }
                 if self.cat_before.unwrap() == GraphemeCat::GC_Regional_Indicator {
                     self.ris_count = self.ris_count.map(|c| c + 1);
                 } else {
@@ -935,19 +909,6 @@ impl GraphemeCursor {
                 self.offset -= ch.len_utf8();
                 self.cat_after = self.cat_before.take();
                 self.state = GraphemeState::Unknown;
-                if let Some(incb_linker_count) = self.incb_linker_count {
-                    self.incb_linker_count = if crate::tables::is_incb_linker(ch) {
-                        if incb_linker_count > 0 {
-                            Some(incb_linker_count - 1)
-                        } else {
-                            Some(0)
-                        }
-                    } else if is_incb_extend(self.grapheme_category(ch), ch) {
-                        Some(incb_linker_count)
-                    } else {
-                        None
-                    };
-                }
                 if let Some(ris_count) = self.ris_count {
                     self.ris_count = if ris_count > 0 {
                         Some(ris_count - 1)
@@ -1368,6 +1329,23 @@ fn test_incb_consonant_no_linker() {
     assert_eq!(c.next_boundary(s, 0), Ok(Some(3)));
     let mut c = GraphemeCursor::new(0, s.len(), false);
     assert_eq!(c.next_boundary(s, 0), Ok(Some(3)));
+}
+
+#[test]
+fn test_incb_lookback_past_extend() {
+    use GraphemeIncomplete::PreContext;
+
+    // The nukta is Extend, but the 'a' before it stops the search for a linker.
+    let prefix = "\u{94d}a";
+    let tail = "\u{93c}\u{915}";
+    let offset = prefix.len() + '\u{93c}'.len_utf8();
+    let mut c = GraphemeCursor::new(offset, prefix.len() + tail.len(), true);
+    assert_eq!(
+        c.is_boundary(tail, prefix.len()),
+        Err(PreContext(prefix.len()))
+    );
+    c.provide_context(prefix, 0);
+    assert_eq!(c.is_boundary(tail, prefix.len()), Ok(true));
 }
 
 #[test]
