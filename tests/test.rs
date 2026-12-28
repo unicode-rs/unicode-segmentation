@@ -409,6 +409,42 @@ fn test_words() {
 }
 
 #[test]
+fn test_word_bounds_resume_matches_fresh_iterator() {
+    use crate::testdata::TEST_WORD;
+
+    // The iterator may keep the category of a character it had to look at past a
+    // boundary. Whatever it keeps, it must go on like a new iterator over the rest.
+    let extra = [
+        "\u{4e00}\u{4e01}\u{3001}a\u{3042}\u{308}\u{3044}\u{200d}\u{2764}",
+        "!\r\n?\u{ad}!\u{1f1e6}\u{1f1e7}!\u{200d}\u{24c2}.a.1",
+        "\u{4e00}  \u{4e00}\u{5d0}\u{4e00}'\u{4e00}\u{30ab}\u{4e00}_",
+    ];
+    for s in TEST_WORD.iter().map(|&(s, _)| s).chain(extra) {
+        for ends in 0..3 {
+            let mut iter = s.split_word_bounds();
+            for step in 0.. {
+                let next = match ends {
+                    0 => iter.next(),
+                    1 if step % 2 == 0 => iter.next(),
+                    _ if step % 3 == 0 => iter.next(),
+                    _ => iter.next_back(),
+                };
+                if next.is_none() {
+                    break;
+                }
+                let rest = iter.as_str();
+                assert!(
+                    iter.clone().eq(rest.split_word_bounds()),
+                    "forward from {:?} in {:?}",
+                    rest,
+                    s
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn test_sentences() {
     use crate::testdata::TEST_SENTENCE;
 
