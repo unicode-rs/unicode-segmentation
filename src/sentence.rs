@@ -8,7 +8,7 @@
 // option. This file may not be copied, modified, or distributed
 // except according to those terms.
 
-use core::iter::Filter;
+use core::iter::{Filter, FusedIterator};
 
 // All of the logic for forward iteration over sentences
 mod fwd {
@@ -418,6 +418,8 @@ impl<'a> Iterator for UnicodeSentences<'a> {
     }
 }
 
+impl<'a> FusedIterator for UnicodeSentences<'a> {}
+
 impl<'a> Iterator for USentenceBounds<'a> {
     type Item = &'a str;
 
@@ -453,6 +455,8 @@ impl<'a> Iterator for USentenceBounds<'a> {
     }
 }
 
+impl<'a> FusedIterator for USentenceBounds<'a> {}
+
 impl<'a> Iterator for USentenceBoundIndices<'a> {
     type Item = (usize, &'a str);
 
@@ -468,6 +472,8 @@ impl<'a> Iterator for USentenceBoundIndices<'a> {
         self.iter.size_hint()
     }
 }
+
+impl<'a> FusedIterator for USentenceBoundIndices<'a> {}
 
 #[cfg(test)]
 mod tests {
