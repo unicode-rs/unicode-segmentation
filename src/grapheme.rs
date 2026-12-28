@@ -10,6 +10,7 @@
 
 use crate::tables::grapheme::GraphemeCat;
 use core::cmp;
+use core::iter::FusedIterator;
 
 /// External iterator for grapheme clusters and byte offsets.
 ///
@@ -58,6 +59,8 @@ impl<'a> Iterator for GraphemeIndices<'a> {
         self.iter.size_hint()
     }
 }
+
+impl<'a> FusedIterator for GraphemeIndices<'a> {}
 
 impl<'a> DoubleEndedIterator for GraphemeIndices<'a> {
     #[inline]
@@ -144,6 +147,8 @@ impl<'a> Iterator for Graphemes<'a> {
         Some(&self.string[start..next])
     }
 }
+
+impl<'a> FusedIterator for Graphemes<'a> {}
 
 impl<'a> DoubleEndedIterator for Graphemes<'a> {
     #[inline]

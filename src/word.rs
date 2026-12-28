@@ -9,7 +9,7 @@
 // except according to those terms.
 
 use core::cmp;
-use core::iter::Filter;
+use core::iter::{Filter, FusedIterator};
 
 use crate::tables::word::WordCat;
 
@@ -25,7 +25,7 @@ use crate::tables::word::WordCat;
 ///
 /// [`unicode_words`]: trait.UnicodeSegmentation.html#tymethod.unicode_words
 /// [`UnicodeSegmentation`]: trait.UnicodeSegmentation.html
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct UnicodeWords<'a> {
     inner: WordsIter<'a>,
 }
@@ -47,6 +47,8 @@ impl<'a> Iterator for UnicodeWords<'a> {
         }
     }
 }
+impl<'a> FusedIterator for UnicodeWords<'a> {}
+
 impl<'a> DoubleEndedIterator for UnicodeWords<'a> {
     #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
@@ -70,7 +72,7 @@ impl<'a> DoubleEndedIterator for UnicodeWords<'a> {
 ///
 /// [`unicode_word_indices`]: trait.UnicodeSegmentation.html#tymethod.unicode_word_indices
 /// [`UnicodeSegmentation`]: trait.UnicodeSegmentation.html
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct UnicodeWordIndices<'a> {
     inner: IndicesIter<'a>,
 }
@@ -92,6 +94,8 @@ impl<'a> Iterator for UnicodeWordIndices<'a> {
         }
     }
 }
+impl<'a> FusedIterator for UnicodeWordIndices<'a> {}
+
 impl<'a> DoubleEndedIterator for UnicodeWordIndices<'a> {
     #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
@@ -167,6 +171,8 @@ impl<'a> Iterator for UWordBoundIndices<'a> {
         self.iter.size_hint()
     }
 }
+
+impl<'a> FusedIterator for UWordBoundIndices<'a> {}
 
 impl<'a> DoubleEndedIterator for UWordBoundIndices<'a> {
     #[inline]
@@ -469,6 +475,8 @@ impl<'a> Iterator for UWordBounds<'a> {
         Some(retstr)
     }
 }
+
+impl<'a> FusedIterator for UWordBounds<'a> {}
 
 impl<'a> DoubleEndedIterator for UWordBounds<'a> {
     #[inline]
@@ -810,7 +818,7 @@ impl<'a> UWordBounds<'a> {
 /// AHLetter is the same as ALetter, so we don't need to distinguish it.
 ///
 /// Any other single ASCII byte is its own boundary (the default WB999).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct AsciiWordBoundIter<'a> {
     rest: &'a str,
     offset: usize,
@@ -847,6 +855,13 @@ impl<'a> AsciiWordBoundIter<'a> {
 
 impl<'a> Iterator for AsciiWordBoundIter<'a> {
     type Item = (usize, &'a str);
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        // Same bound as `UWordBounds`: every segment is at least one byte.
+        let slen = self.rest.len();
+        (cmp::min(slen, 1), Some(slen))
+    }
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
@@ -911,6 +926,8 @@ impl<'a> Iterator for AsciiWordBoundIter<'a> {
         }
     }
 }
+
+impl<'a> FusedIterator for AsciiWordBoundIter<'a> {}
 
 impl<'a> DoubleEndedIterator for AsciiWordBoundIter<'a> {
     fn next_back(&mut self) -> Option<(usize, &'a str)> {
@@ -993,13 +1010,13 @@ type UnicodeWordsIter<'a> = Filter<UWordBounds<'a>, fn(&&'a str) -> bool>;
 type AsciiIndicesIter<'a> = Filter<AsciiWordBoundIter<'a>, fn(&(usize, &'a str)) -> bool>;
 type UnicodeIndicesIter<'a> = Filter<UWordBoundIndices<'a>, fn(&(usize, &'a str)) -> bool>;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum WordsIter<'a> {
     Ascii(AsciiWordsIter<'a>),
     Unicode(UnicodeWordsIter<'a>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum IndicesIter<'a> {
     Ascii(AsciiIndicesIter<'a>),
     Unicode(UnicodeIndicesIter<'a>),
@@ -1087,6 +1104,55 @@ mod tests {
     use std::vec::Vec;
 
     use proptest::prelude::*;
+
+    #[test]
+    fn test_ascii_words_size_hint_clone_and_fused() {
+        use crate::UnicodeSegmentation;
+        use core::iter::FusedIterator;
+
+        fn assert_fused<T: FusedIterator>(_: &T) {}
+
+        // The ASCII fast path must report the same upper bound as the
+        // general path: at most one word per remaining byte.
+        let s = "hello world foo";
+        let mut words = s.unicode_words();
+        assert_fused(&words);
+        assert_eq!(words.size_hint(), (0, Some(s.len())));
+        assert_eq!(words.next(), Some("hello"));
+        assert_eq!(words.size_hint(), (0, Some(" world foo".len())));
+        // Cloning mid-iteration, like the other iterators in this crate.
+        let cloned: Vec<&str> = words.clone().collect();
+        assert_eq!(cloned, vec!["world", "foo"]);
+        assert_eq!(words.collect::<Vec<&str>>(), cloned);
+
+        let mut indices = s.unicode_word_indices();
+        assert_fused(&indices);
+        assert_eq!(indices.size_hint(), (0, Some(s.len())));
+        assert_eq!(indices.next_back(), Some((12, "foo")));
+        assert_eq!(indices.size_hint(), (0, Some("hello world ".len())));
+        let cloned: Vec<(usize, &str)> = indices.clone().collect();
+        assert_eq!(cloned, vec![(0, "hello"), (6, "world")]);
+        assert_eq!(indices.collect::<Vec<(usize, &str)>>(), cloned);
+
+        assert_eq!("".unicode_words().size_hint(), (0, Some(0)));
+        assert_eq!("".unicode_word_indices().size_hint(), (0, Some(0)));
+
+        // Every public iterator in the crate is fused.
+        assert_fused(&s.graphemes(true));
+        assert_fused(&s.grapheme_indices(true));
+        assert_fused(&s.split_word_bounds());
+        assert_fused(&s.split_word_bound_indices());
+        assert_fused(&s.unicode_sentences());
+        assert_fused(&s.split_sentence_bounds());
+        assert_fused(&s.split_sentence_bound_indices());
+
+        // And stays exhausted once it returns `None`.
+        let mut words = "hi".unicode_words();
+        assert_eq!(words.next(), Some("hi"));
+        assert_eq!(words.next(), None);
+        assert_eq!(words.next(), None);
+        assert_eq!(words.next_back(), None);
+    }
 
     #[test]
     fn test_syriac_abbr_mark() {
