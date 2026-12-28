@@ -494,8 +494,6 @@ impl<'a> DoubleEndedIterator for UWordBounds<'a> {
         // was an emoji.
         let mut right_is_emoji = false;
 
-        let mut skipped_format_extend = false;
-
         for (curr, ch) in self.string.char_indices().rev() {
             previdx = idx;
             idx = curr;
@@ -525,6 +523,8 @@ impl<'a> DoubleEndedIterator for UWordBounds<'a> {
                 continue;
             }
 
+            // WB3d only cares about skipped characters between the current pair of spaces.
+            let skipped_format_extend = state == FormatExtend(AcceptNone);
             if cat == wd::WC_Extend || cat == wd::WC_Format || (cat == wd::WC_ZWJ && state != Zwj) {
                 // WB3c has more priority so we should not
                 // fold in that case
@@ -537,12 +537,11 @@ impl<'a> DoubleEndedIterator for UWordBounds<'a> {
                 if state != Start {
                     continue;
                 }
-            } else if state == FormatExtend(AcceptNone) {
+            } else if skipped_format_extend {
                 // finished a scan of some Format|Extend chars, restore previous state
                 state = savestate;
                 previdx = saveidx;
                 take_cat = false;
-                skipped_format_extend = true;
             }
 
             // Don't use `continue` in this match without updating `catb`
