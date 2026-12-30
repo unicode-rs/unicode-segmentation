@@ -208,8 +208,18 @@ enum GraphemeState {
 /// Tracks whether a boundary search is suspended waiting for more input.
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 enum ResumeState {
+    /// No search is suspended. The next call to `next_boundary` or
+    /// `prev_boundary` starts by moving `offset` over the adjacent codepoint.
     None,
+    /// `next_boundary` needed more input after moving `offset` forward to a
+    /// position it could not decide yet. Calling `next_boundary` again checks
+    /// that position without moving first, while `prev_boundary` starts a new
+    /// search backward from it.
     Next,
+    /// `prev_boundary` needed more input after moving `offset` backward to a
+    /// position it could not decide yet. Calling `prev_boundary` again checks
+    /// that position without moving first, while `next_boundary` starts a new
+    /// search forward from it.
     Prev,
 }
 
