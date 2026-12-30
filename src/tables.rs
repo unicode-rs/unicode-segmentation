@@ -397,21 +397,25 @@ pub mod grapheme {
         GC_ZWJ,
     }
 
-    fn bsearch_range_value_table(c: char, r: &[(char, char, GraphemeCat)], default_lower: u32, default_upper: u32) -> (u32, u32, GraphemeCat) {
+    fn bsearch_range_value_table(c: char, table: &[(char, char, GraphemeCat)], range: core::ops::Range<usize>) -> (u32, u32, GraphemeCat) {
         use core::cmp::Ordering::{Equal, Less, Greater};
-        match r.binary_search_by(|&(lo, hi, _)| {
+        let start = range.start;
+        match table[range].binary_search_by(|&(lo, hi, _)| {
             if lo <= c && c <= hi { Equal }
             else if hi < c { Less }
             else { Greater }
         }) {
             Ok(idx) => {
-                let (lower, upper, cat) = r[idx];
+                let (lower, upper, cat) = table[start + idx];
                 (lower as u32, upper as u32, cat)
             }
             Err(idx) => {
+                // The character is in the gap between two adjacent ranges of the
+                // whole table, which may extend beyond the slice searched.
+                let idx = start + idx;
                 (
-                    if idx > 0 { r[idx-1].1 as u32 + 1 } else { default_lower },
-                    r.get(idx).map(|c|c.0 as u32 - 1).unwrap_or(default_upper),
+                    if idx > 0 { table[idx-1].1 as u32 + 1 } else { 0 },
+                    table.get(idx).map_or(char::MAX as u32, |c| c.0 as u32 - 1),
                     GC_Any,
                 )
             }
@@ -430,13 +434,7 @@ pub mod grapheme {
           1620..1626,
           |r| (r[0] as usize)..((r[1] + 1) as usize)
         );
-
-        // Compute pessimistic default lower and upper bounds on the category.
-        // If character doesn't map to any range and there is no adjacent range
-        // in the table slice - these bounds has to apply.
-        let lower = idx as u32 * lookup_interval;
-        let upper = lower + lookup_interval - 1;
-        bsearch_range_value_table(c, &grapheme_cat_table[range], lower, upper)
+        bsearch_range_value_table(c, grapheme_cat_table, range)
     }
 
     const grapheme_cat_lookup: &[u16] = &[
@@ -1243,21 +1241,25 @@ pub mod word {
         WC_ZWJ,
     }
 
-    fn bsearch_range_value_table(c: char, r: &[(char, char, WordCat)], default_lower: u32, default_upper: u32) -> (u32, u32, WordCat) {
+    fn bsearch_range_value_table(c: char, table: &[(char, char, WordCat)], range: core::ops::Range<usize>) -> (u32, u32, WordCat) {
         use core::cmp::Ordering::{Equal, Less, Greater};
-        match r.binary_search_by(|&(lo, hi, _)| {
+        let start = range.start;
+        match table[range].binary_search_by(|&(lo, hi, _)| {
             if lo <= c && c <= hi { Equal }
             else if hi < c { Less }
             else { Greater }
         }) {
             Ok(idx) => {
-                let (lower, upper, cat) = r[idx];
+                let (lower, upper, cat) = table[start + idx];
                 (lower as u32, upper as u32, cat)
             }
             Err(idx) => {
+                // The character is in the gap between two adjacent ranges of the
+                // whole table, which may extend beyond the slice searched.
+                let idx = start + idx;
                 (
-                    if idx > 0 { r[idx-1].1 as u32 + 1 } else { default_lower },
-                    r.get(idx).map(|c|c.0 as u32 - 1).unwrap_or(default_upper),
+                    if idx > 0 { table[idx-1].1 as u32 + 1 } else { 0 },
+                    table.get(idx).map_or(char::MAX as u32, |c| c.0 as u32 - 1),
                     WC_Any,
                 )
             }
@@ -1280,16 +1282,10 @@ pub mod word {
           1111..1114,
           |r| (r[0] as usize)..((r[1] + 1) as usize)
         );
-
-        // Compute pessimistic default lower and upper bounds on the category.
-        // If character doesn't map to any range and there is no adjacent range
-        // in the table slice - these bounds has to apply.
-        let lower = idx as u32 * lookup_interval;
-        let upper = lower + lookup_interval - 1;
-        bsearch_range_value_table(c, &word_cat_table[range], lower, upper)
+        bsearch_range_value_table(c, word_cat_table, range)
     }
 
-    const word_cat_ascii: &[WordCat; 128] = &[
+    pub const word_cat_ascii: &[WordCat; 128] = &[
         WC_Any, WC_Any, WC_Any, WC_Any, WC_Any, WC_Any, WC_Any, WC_Any, WC_Any, WC_Any, WC_LF,
         WC_Newline, WC_Newline, WC_CR, WC_Any, WC_Any, WC_Any, WC_Any, WC_Any, WC_Any, WC_Any,
         WC_Any, WC_Any, WC_Any, WC_Any, WC_Any, WC_Any, WC_Any, WC_Any, WC_Any, WC_Any, WC_Any,
@@ -1873,21 +1869,25 @@ pub mod emoji {
         EC_Extended_Pictographic,
     }
 
-    fn bsearch_range_value_table(c: char, r: &[(char, char, EmojiCat)], default_lower: u32, default_upper: u32) -> (u32, u32, EmojiCat) {
+    fn bsearch_range_value_table(c: char, table: &[(char, char, EmojiCat)], range: core::ops::Range<usize>) -> (u32, u32, EmojiCat) {
         use core::cmp::Ordering::{Equal, Less, Greater};
-        match r.binary_search_by(|&(lo, hi, _)| {
+        let start = range.start;
+        match table[range].binary_search_by(|&(lo, hi, _)| {
             if lo <= c && c <= hi { Equal }
             else if hi < c { Less }
             else { Greater }
         }) {
             Ok(idx) => {
-                let (lower, upper, cat) = r[idx];
+                let (lower, upper, cat) = table[start + idx];
                 (lower as u32, upper as u32, cat)
             }
             Err(idx) => {
+                // The character is in the gap between two adjacent ranges of the
+                // whole table, which may extend beyond the slice searched.
+                let idx = start + idx;
                 (
-                    if idx > 0 { r[idx-1].1 as u32 + 1 } else { default_lower },
-                    r.get(idx).map(|c|c.0 as u32 - 1).unwrap_or(default_upper),
+                    if idx > 0 { table[idx-1].1 as u32 + 1 } else { 0 },
+                    table.get(idx).map_or(char::MAX as u32, |c| c.0 as u32 - 1),
                     EC_Any,
                 )
             }
@@ -1906,13 +1906,7 @@ pub mod emoji {
           155..156,
           |r| (r[0] as usize)..((r[1] + 1) as usize)
         );
-
-        // Compute pessimistic default lower and upper bounds on the category.
-        // If character doesn't map to any range and there is no adjacent range
-        // in the table slice - these bounds has to apply.
-        let lower = idx as u32 * lookup_interval;
-        let upper = lower + lookup_interval - 1;
-        bsearch_range_value_table(c, &emoji_cat_table[range], lower, upper)
+        bsearch_range_value_table(c, emoji_cat_table, range)
     }
 
     const emoji_cat_lookup: &[u8] = &[
@@ -2091,21 +2085,25 @@ pub mod sentence {
         SC_Upper,
     }
 
-    fn bsearch_range_value_table(c: char, r: &[(char, char, SentenceCat)], default_lower: u32, default_upper: u32) -> (u32, u32, SentenceCat) {
+    fn bsearch_range_value_table(c: char, table: &[(char, char, SentenceCat)], range: core::ops::Range<usize>) -> (u32, u32, SentenceCat) {
         use core::cmp::Ordering::{Equal, Less, Greater};
-        match r.binary_search_by(|&(lo, hi, _)| {
+        let start = range.start;
+        match table[range].binary_search_by(|&(lo, hi, _)| {
             if lo <= c && c <= hi { Equal }
             else if hi < c { Less }
             else { Greater }
         }) {
             Ok(idx) => {
-                let (lower, upper, cat) = r[idx];
+                let (lower, upper, cat) = table[start + idx];
                 (lower as u32, upper as u32, cat)
             }
             Err(idx) => {
+                // The character is in the gap between two adjacent ranges of the
+                // whole table, which may extend beyond the slice searched.
+                let idx = start + idx;
                 (
-                    if idx > 0 { r[idx-1].1 as u32 + 1 } else { default_lower },
-                    r.get(idx).map(|c|c.0 as u32 - 1).unwrap_or(default_upper),
+                    if idx > 0 { table[idx-1].1 as u32 + 1 } else { 0 },
+                    table.get(idx).map_or(char::MAX as u32, |c| c.0 as u32 - 1),
                     SC_Any,
                 )
             }
@@ -2128,16 +2126,10 @@ pub mod sentence {
           2537..2549,
           |r| (r[0] as usize)..((r[1] + 1) as usize)
         );
-
-        // Compute pessimistic default lower and upper bounds on the category.
-        // If character doesn't map to any range and there is no adjacent range
-        // in the table slice - these bounds has to apply.
-        let lower = idx as u32 * lookup_interval;
-        let upper = lower + lookup_interval - 1;
-        bsearch_range_value_table(c, &sentence_cat_table[range], lower, upper)
+        bsearch_range_value_table(c, sentence_cat_table, range)
     }
 
-    const sentence_cat_ascii: &[SentenceCat; 128] = &[
+    pub const sentence_cat_ascii: &[SentenceCat; 128] = &[
         SC_Any, SC_Any, SC_Any, SC_Any, SC_Any, SC_Any, SC_Any, SC_Any, SC_Any, SC_Sp, SC_LF, SC_Sp,
         SC_Sp, SC_CR, SC_Any, SC_Any, SC_Any, SC_Any, SC_Any, SC_Any, SC_Any, SC_Any, SC_Any,
         SC_Any, SC_Any, SC_Any, SC_Any, SC_Any, SC_Any, SC_Any, SC_Any, SC_Any, SC_Sp, SC_STerm,

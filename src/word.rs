@@ -123,6 +123,8 @@ pub struct UWordBounds<'a> {
     // is known to contain an even number of indicators, ignoring Extend, Format
     // and ZWJ. False means the parity is unknown.
     regional_pairs_back: bool,
+    // Most recent non-ASCII category lookup and the range of characters it covers.
+    word_cat_cache: (u32, u32, WordCat),
 }
 
 /// External iterator for word boundaries and byte offsets.
@@ -218,6 +220,22 @@ enum RegionalState {
     Unknown,
 }
 
+// Look up the category of `ch`, remembering the last non-ASCII range found.
+// ASCII has its own direct table, so spaces and punctuation don't evict the
+// range that the surrounding text is using.
+#[inline]
+fn cached_category(cache: &mut (u32, u32, WordCat), ch: char) -> WordCat {
+    use crate::tables::word as wd;
+
+    if ch.is_ascii() {
+        return wd::word_cat_ascii[ch as usize];
+    }
+    if (ch as u32) < cache.0 || (ch as u32) > cache.1 {
+        *cache = wd::word_category(ch);
+    }
+    cache.2
+}
+
 fn is_emoji(ch: char) -> bool {
     use crate::tables::emoji;
     emoji::emoji_category(ch).2 == emoji::EmojiCat::EC_Extended_Pictographic
@@ -241,6 +259,7 @@ impl<'a> Iterator for UWordBounds<'a> {
             return None;
         }
 
+        let mut cache = self.word_cat_cache;
         let mut take_curr = true;
         let mut take_cat = true;
         let mut idx = 0;
@@ -261,7 +280,7 @@ impl<'a> Iterator for UWordBounds<'a> {
             let prev_zwj = cat == wd::WC_ZWJ;
             // if there's a category cached, grab it
             cat = match self.cat {
-                None => wd::word_category(ch).2,
+                None => cached_category(&mut cache, ch),
                 _ => self.cat.take().unwrap(),
             };
             take_cat = true;
@@ -315,7 +334,7 @@ impl<'a> Iterator for UWordBounds<'a> {
             // Don't use `continue` in this match without updating `cat`
             state = match state {
                 Start if cat == wd::WC_CR => {
-                    idx += match self.get_next_cat(idx) {
+                    idx += match self.get_next_cat(idx, &mut cache) {
                         Some(wd::WC_LF) => 1, // rule WB3
                         _ => 0,
                     };
@@ -332,7 +351,7 @@ impl<'a> Iterator for UWordBounds<'a> {
                     wd::WC_ZWJ => Zwj,                   // rule WB3c
                     wd::WC_WSegSpace => WSegSpace,       // rule WB3d
                     _ => {
-                        if let Some(ncat) = self.get_next_cat(idx) {
+                        if let Some(ncat) = self.get_next_cat(idx, &mut cache) {
                             // rule WB4
                             if ncat == wd::WC_Format || ncat == wd::WC_Extend || ncat == wd::WC_ZWJ
                             {
@@ -470,6 +489,7 @@ impl<'a> Iterator for UWordBounds<'a> {
             None
         };
 
+        self.word_cat_cache = cache;
         let retstr = &self.string[..idx];
         self.string = &self.string[idx..];
         Some(retstr)
@@ -488,6 +508,7 @@ impl<'a> DoubleEndedIterator for UWordBounds<'a> {
             return None;
         }
 
+        let mut cache = self.word_cat_cache;
         let mut take_curr = true;
         let mut take_cat = true;
         let regional_pairs = core::mem::take(&mut self.regional_pairs_back);
@@ -512,7 +533,7 @@ impl<'a> DoubleEndedIterator for UWordBounds<'a> {
 
             // if there's a category cached, grab it
             cat = match self.catb {
-                None => wd::word_category(ch).2,
+                None => cached_category(&mut cache, ch),
                 _ => self.catb.take().unwrap(),
             };
             take_cat = true;
@@ -586,7 +607,7 @@ impl<'a> DoubleEndedIterator for UWordBounds<'a> {
                     wd::WC_CR | wd::WC_LF | wd::WC_Newline => {
                         if state == Start {
                             if cat == wd::WC_LF {
-                                idx -= match self.get_prev_cat(idx) {
+                                idx -= match self.get_prev_cat(idx, &mut cache) {
                                     Some(wd::WC_CR) => 1, // rule WB3
                                     _ => 0,
                                 };
@@ -746,6 +767,7 @@ impl<'a> DoubleEndedIterator for UWordBounds<'a> {
             }
         };
 
+        self.word_cat_cache = cache;
         let retstr = &self.string[idx..];
         self.string = &self.string[..idx];
         Some(retstr)
@@ -770,23 +792,21 @@ impl<'a> UWordBounds<'a> {
     }
 
     #[inline]
-    fn get_next_cat(&self, idx: usize) -> Option<WordCat> {
-        use crate::tables::word as wd;
+    fn get_next_cat(&self, idx: usize, cache: &mut (u32, u32, WordCat)) -> Option<WordCat> {
         let nidx = idx + self.string[idx..].chars().next().unwrap().len_utf8();
         if nidx < self.string.len() {
             let nch = self.string[nidx..].chars().next().unwrap();
-            Some(wd::word_category(nch).2)
+            Some(cached_category(cache, nch))
         } else {
             None
         }
     }
 
     #[inline]
-    fn get_prev_cat(&self, idx: usize) -> Option<WordCat> {
-        use crate::tables::word as wd;
+    fn get_prev_cat(&self, idx: usize, cache: &mut (u32, u32, WordCat)) -> Option<WordCat> {
         if idx > 0 {
             let nch = self.string[..idx].chars().next_back().unwrap();
-            Some(wd::word_category(nch).2)
+            Some(cached_category(cache, nch))
         } else {
             None
         }
@@ -1049,6 +1069,7 @@ pub fn new_word_bounds(s: &str) -> UWordBounds<'_> {
         cat: None,
         catb: None,
         regional_pairs_back: false,
+        word_cat_cache: (0, 0, WordCat::WC_Any),
     }
 }
 

@@ -293,3 +293,32 @@ impl UnicodeSegmentation for str {
         sentence::new_sentence_bound_indices(self)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::tables;
+
+    // The iterators reuse a category for every character in the range it was
+    // returned with, so that range must not reach into a neighboring one. Scan
+    // both ways, to enter each range from below and from above.
+    #[test]
+    fn test_category_ranges_are_uniform() {
+        macro_rules! check {
+            ($category:path) => {
+                let mut cached = $category('\0');
+                for ch in ('\0'..=char::MAX).chain(('\0'..=char::MAX).rev()) {
+                    let found = $category(ch);
+                    if (ch as u32) < cached.0 || (ch as u32) > cached.1 {
+                        cached = found;
+                    }
+                    assert!(found.0 <= ch as u32 && ch as u32 <= found.1, "{:?}", ch);
+                    assert_eq!(found.2, cached.2, "{:?}", ch);
+                }
+            };
+        }
+        check!(tables::grapheme::grapheme_category);
+        check!(tables::word::word_category);
+        check!(tables::emoji::emoji_category);
+        check!(tables::sentence::sentence_category);
+    }
+}

@@ -102,6 +102,22 @@ mod fwd {
         }
     }
 
+    // Look up the category of `ch`, remembering the last non-ASCII range found.
+    // ASCII has its own direct table, so spaces and punctuation don't evict the
+    // range that the surrounding text is using.
+    #[inline]
+    fn cached_category(cache: &mut (u32, u32, SentenceCat), ch: char) -> SentenceCat {
+        use crate::tables::sentence as se;
+
+        if ch.is_ascii() {
+            return se::sentence_cat_ascii[ch as usize];
+        }
+        if (ch as u32) < cache.0 || (ch as u32) > cache.1 {
+            *cache = se::sentence_category(ch);
+        }
+        cache.2
+    }
+
     // Classify a character for SB8's
     // `( ¬(OLetter | Upper | Lower | ParaSep | SATerm) )* Lower`:
     // `Some(true)` for `Lower`, `Some(false)` for the other terminating
@@ -227,14 +243,13 @@ mod fwd {
 
         #[inline]
         fn next(&mut self) -> Option<usize> {
-            use crate::tables::sentence as se;
-
+            let mut cache = (0, 0, SentenceCat::SC_Any);
             let rest = &self.string[self.pos..];
             for next_char in rest.chars() {
                 let position_before = self.pos;
                 let state_before = self.state.clone();
 
-                let next_cat = se::sentence_category(next_char).2;
+                let next_cat = cached_category(&mut cache, next_char);
 
                 self.pos += next_char.len_utf8();
                 self.state = self.state.next(next_cat);
@@ -325,6 +340,21 @@ mod fwd {
             state: INITIAL_STATE,
             sb8_cache_end: 0,
             sb8_cache_result: false,
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{cached_category, SentenceCat};
+        use crate::tables::sentence::sentence_category;
+
+        #[test]
+        fn test_cached_category_matches_the_table() {
+            let mut cache = (0, 0, SentenceCat::SC_Any);
+            for ch in ('\0'..=char::MAX).chain(('\0'..=char::MAX).rev()) {
+                let found = cached_category(&mut cache, ch);
+                assert_eq!(found, sentence_category(ch).2, "{:?}", ch);
+            }
         }
     }
 }

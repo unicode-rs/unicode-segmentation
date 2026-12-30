@@ -377,21 +377,25 @@ def emit_break_module(f, break_table, break_cats, name, ascii_table=False):
         f.write(("        %sC_" % Name[0]) + cat + ",\n")
     f.write("""    }
 
-    fn bsearch_range_value_table(c: char, r: &[(char, char, %sCat)], default_lower: u32, default_upper: u32) -> (u32, u32, %sCat) {
+    fn bsearch_range_value_table(c: char, table: &[(char, char, %sCat)], range: core::ops::Range<usize>) -> (u32, u32, %sCat) {
         use core::cmp::Ordering::{Equal, Less, Greater};
-        match r.binary_search_by(|&(lo, hi, _)| {
+        let start = range.start;
+        match table[range].binary_search_by(|&(lo, hi, _)| {
             if lo <= c && c <= hi { Equal }
             else if hi < c { Less }
             else { Greater }
         }) {
             Ok(idx) => {
-                let (lower, upper, cat) = r[idx];
+                let (lower, upper, cat) = table[start + idx];
                 (lower as u32, upper as u32, cat)
             }
             Err(idx) => {
+                // The character is in the gap between two adjacent ranges of the
+                // whole table, which may extend beyond the slice searched.
+                let idx = start + idx;
                 (
-                    if idx > 0 { r[idx-1].1 as u32 + 1 } else { default_lower },
-                    r.get(idx).map(|c|c.0 as u32 - 1).unwrap_or(default_upper),
+                    if idx > 0 { table[idx-1].1 as u32 + 1 } else { 0 },
+                    table.get(idx).map_or(char::MAX as u32, |c| c.0 as u32 - 1),
                     %sC_Any,
                 )
             }
@@ -410,13 +414,7 @@ def emit_break_module(f, break_table, break_cats, name, ascii_table=False):
           %d..%d,
           |r| (r[0] as usize)..((r[1] + 1) as usize)
         );
-
-        // Compute pessimistic default lower and upper bounds on the category.
-        // If character doesn't map to any range and there is no adjacent range
-        // in the table slice - these bounds has to apply.
-        let lower = idx as u32 * lookup_interval;
-        let upper = lower + lookup_interval - 1;
-        bsearch_range_value_table(c, &%s_cat_table[range], lower, upper)
+        bsearch_range_value_table(c, %s_cat_table, range)
     }
 
 """ % (Name, Name, Name[0], name, Name, ascii_fast_path, lookup_interval, name, j, len(break_table), name))
@@ -432,7 +430,7 @@ def emit_break_module(f, break_table, break_cats, name, ascii_table=False):
     if ascii_cats is not None:
         emit_table(f, "%s_cat_ascii" % name, ascii_cats, "&[%sCat; 128]" % Name,
             pfun=lambda x: "%sC_%s" % (Name[0], x),
-            is_pub=False, is_const=True)
+            is_const=True)
 
     emit_table(f, "%s_cat_lookup" % name, lookup_table, "&[%s]" % lookup_type,
         pfun=lambda x: "%d" % x,
