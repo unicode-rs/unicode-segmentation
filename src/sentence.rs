@@ -420,6 +420,42 @@ impl<'a> Iterator for UnicodeSentences<'a> {
 
 impl<'a> FusedIterator for UnicodeSentences<'a> {}
 
+impl<'a> USentenceBounds<'a> {
+    #[inline]
+    /// View the underlying data (the part yet to be iterated) as a slice of the original string.
+    ///
+    /// ```rust
+    /// # use unicode_segmentation::UnicodeSegmentation;
+    /// let mut iter = "Hello world. Bye now.".split_sentence_bounds();
+    /// assert_eq!(iter.as_str(), "Hello world. Bye now.");
+    /// assert_eq!(iter.next(), Some("Hello world. "));
+    /// assert_eq!(iter.as_str(), "Bye now.");
+    /// assert_eq!(iter.next(), Some("Bye now."));
+    /// assert_eq!(iter.as_str(), "");
+    /// assert_eq!(iter.next(), None);
+    /// assert_eq!(iter.as_str(), "");
+    /// ```
+    pub fn as_str(&self) -> &'a str {
+        &self.iter.string[self.sentence_start.unwrap_or(0)..]
+    }
+}
+
+impl<'a> USentenceBoundIndices<'a> {
+    #[inline]
+    /// View the underlying data (the part yet to be iterated) as a slice of the original string.
+    ///
+    /// ```rust
+    /// # use unicode_segmentation::UnicodeSegmentation;
+    /// let mut iter = "Hello world. Bye now.".split_sentence_bound_indices();
+    /// assert_eq!(iter.as_str(), "Hello world. Bye now.");
+    /// assert_eq!(iter.next(), Some((0, "Hello world. ")));
+    /// assert_eq!(iter.as_str(), "Bye now.");
+    /// ```
+    pub fn as_str(&self) -> &'a str {
+        self.iter.as_str()
+    }
+}
+
 impl<'a> Iterator for USentenceBounds<'a> {
     type Item = &'a str;
 
@@ -714,6 +750,33 @@ mod tests {
                 combined.extend(suffix);
                 prop_assert_eq!(combined, expected);
             }
+        }
+    }
+
+    #[test]
+    fn test_sentence_bounds_as_str() {
+        use crate::UnicodeSegmentation;
+
+        for s in ["", "One.", "Hello world. Bye now. See you!"] {
+            let mut iter = s.split_sentence_bounds();
+            let mut rest = s;
+            assert_eq!(iter.as_str(), rest);
+            while let Some(sentence) = iter.next() {
+                assert!(rest.starts_with(sentence));
+                rest = &rest[sentence.len()..];
+                assert_eq!(iter.as_str(), rest);
+            }
+            assert_eq!(iter.as_str(), "");
+
+            let mut iter = s.split_sentence_bound_indices();
+            let mut rest = s;
+            assert_eq!(iter.as_str(), rest);
+            while let Some((_, sentence)) = iter.next() {
+                assert!(rest.starts_with(sentence));
+                rest = &rest[sentence.len()..];
+                assert_eq!(iter.as_str(), rest);
+            }
+            assert_eq!(iter.as_str(), "");
         }
     }
 }
